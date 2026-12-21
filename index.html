@@ -45,6 +45,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
 .err{color:var(--danger);font-size:14px;min-height:20px;margin:2px 0 8px}
 .link{background:none;border:0;color:var(--teal);padding:6px 0;font-size:14px;font-weight:600}
 .or{text-align:center;color:var(--mute);font-size:13px;margin:10px 0}
+.ai{display:flex;flex-direction:column;gap:8px}#ai-in{resize:none;font-size:15px}#ai-status{font-size:12px;color:var(--mute);min-height:16px}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));background:var(--navy);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;display:none;z-index:30}
 </style></head><body>
 
@@ -60,7 +61,9 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <button id="a-go" style="width:100%">Log in</button>
   <button class="link" id="a-reset">Forgot password?</button>
   <div class="or">or</div>
-  <button class="alt" id="a-google" style="width:100%">Continue with Google</button>
+  <div id="g-btn" style="display:flex;justify-content:center;min-height:44px"></div>
+  <div id="g-status" class="or" style="margin:4px 0 8px;font-size:12px"></div>
+  <button class="alt" id="a-google" style="width:100%;display:none">Continue with Google</button>
  </div>
 </div></div>
 
@@ -77,6 +80,8 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
 </section>
 <section id="s-editor" class="fill">
  <div class="bar"><h3 id="ptitle">No project open</h3><span id="status"></span></div>
+ <div class="ai"><textarea id="ai-in" rows="2" maxlength="1500" placeholder="Ask AI: e.g. add a contact form and make the header green"></textarea>
+ <div class="row"><button id="ai-go">Generate with AI</button><button class="alt" id="ai-undo" disabled>Undo AI change</button></div><div id="ai-status"></div></div>
  <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Open or create a project first."></textarea>
  <div class="row"><button id="run">Run preview</button><button class="alt" id="save">Save now</button></div>
 </section>
@@ -157,7 +162,7 @@ async function open(id){
  $("#status").textContent="Loading…";
  try{const s=await pcol().doc(id).collection("files").doc("index").get();
   cur={id,name:p.name,type:p.type,code:s.exists?s.data().content:""};
-  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;$("#status").textContent="";tab("editor")}
+  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="";$("#status").textContent="";tab("editor")}
  catch(e){$("#status").textContent="";toast("Could not open project: "+(e.code||"error"))}}
 
 function save(){
@@ -211,6 +216,47 @@ async function resetGo(){
  if(!email){err.textContent="Type your email above first.";return}
  try{await auth.sendPasswordResetEmail(email);err.textContent="";toast("Password reset email sent.")}catch(e){err.textContent=authErr(e)}}
 
+let prevCode=null,aiBusy=false;
+async function aiGo(){
+ if(aiBusy)return;const st=$("#ai-status");
+ if(!cur){st.textContent="Open or create a project first.";return}
+ const ins=$("#ai-in").value.trim();if(!ins){$("#ai-in").focus();return}
+ aiBusy=true;$("#ai-go").disabled=true;st.textContent="AI is working… this can take up to a minute.";
+ try{
+  const tok=await user.getIdToken();
+  const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok},body:JSON.stringify({instruction:ins,code:$("#code").value,type:cur.type})});
+  let d={};try{d=await r.json()}catch(e){}
+  if(r.status===404)throw new Error("AI server not found. Open this site from its Vercel link.");
+  if(!r.ok||!d.code)throw new Error(d.error||("Server error "+r.status));
+  prevCode=$("#code").value;$("#ai-undo").disabled=false;
+  $("#code").value=d.code;$("#ai-in").value="";
+  st.textContent="Done. Check Preview. You can undo this change.";
+  await save()}
+ catch(e){st.textContent="AI failed: "+(e.message||"error")}
+ aiBusy=false;$("#ai-go").disabled=false}
+function aiUndo(){if(prevCode===null||!cur)return;$("#code").value=prevCode;prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="AI change undone.";save()}
+$("#ai-go").onclick=aiGo;$("#ai-undo").onclick=aiUndo;
+const GOOGLE_CLIENT_ID="501214151471-d6h86ou53rjpav0p4j5cgjgv205geq85.apps.googleusercontent.com";
+function onGoogleCredential(resp){
+ const err=$("#a-err");err.textContent="";
+ try{auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(resp.credential)).catch(e=>{err.textContent=authErr(e)})}
+ catch(e){err.textContent=authErr(e)}}
+function setG(t){const e=$("#g-status");if(e)e.textContent=t}
+function initGis(){
+ if(!ready)return;
+ if(!window.google||!google.accounts||!google.accounts.id){setG("Google sign-in did not start.");$("#a-google").style.display="block";return}
+ try{
+  google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:onGoogleCredential,ux_mode:"popup"});
+  const w=Math.min(380,Math.max(200,$("#authcard").clientWidth-32));
+  google.accounts.id.renderButton($("#g-btn"),{theme:"outline",size:"large",text:"continue_with",shape:"rectangular",width:w});
+  setG("Google sign-in ready.")}
+ catch(e){setG("Google sign-in error: "+(e&&e.message||"unknown"));$("#a-google").style.display="block"}}
+function loadGis(tries){
+ setG("Loading Google sign-in…");
+ const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.async=true;
+ s.onload=()=>initGis();
+ s.onerror=()=>{if(tries<2){setTimeout(()=>loadGis(tries+1),1500)}else{setG("Google script could not load on this page.");$("#a-google").style.display="block"}};
+ document.head.appendChild(s)}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
 $("#m-login").onclick=()=>setMode("login");$("#m-signup").onclick=()=>setMode("signup");
 $("#a-go").onclick=emailGo;$("#a-google").onclick=googleGo;$("#a-reset").onclick=resetGo;
@@ -232,5 +278,7 @@ else{
   showAuth(false);$("#who").textContent=u.displayName||u.email||"";
   try{await ensureProfile(u)}catch(e){toast("Profile not saved: "+(e.code||"error"))}
   startList()});
- auth.getRedirectResult().catch(e=>{showAuth(true);$("#a-err").textContent=authErr(e)})}
-</script></body></html>
+ auth.getRedirectResult().catch(e=>{showAuth(true);$("#a-err").textContent=authErr(e)});
+ loadGis(0)}
+</script>
+</body></html>
