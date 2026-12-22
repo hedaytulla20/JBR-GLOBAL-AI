@@ -60,7 +60,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <div class="err" id="a-err"></div>
   <button id="a-go" style="width:100%">Log in</button>
   <button class="link" id="a-reset">Forgot password?</button>
-  <div class="or">or</div>
+  <div class="or" id="or-row">or</div>
   <div id="g-btn" style="display:flex;justify-content:center;min-height:44px"></div>
   <div id="g-status" class="or" style="margin:4px 0 8px;font-size:12px"></div>
   <button class="alt" id="a-google" style="width:100%;display:none">Continue with Google</button>
@@ -76,7 +76,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <button id="create">Create</button></div></div>
  <h2>Your projects</h2><div id="list"></div>
  <div class="card"><h3>Coming in later steps</h3>
-  <ul class="road"><li>AI code generation and edits (Claude)</li><li>ZIP, APK and AAB export</li><li>Publish websites</li></ul></div>
+  <ul class="road"><li>ZIP download of your project</li><li>Publish websites</li><li>APK and AAB export</li></ul></div>
 </section>
 <section id="s-editor" class="fill">
  <div class="bar"><h3 id="ptitle">No project open</h3><span id="status"></span></div>
@@ -236,6 +236,7 @@ async function aiGo(){
  aiBusy=false;$("#ai-go").disabled=false}
 function aiUndo(){if(prevCode===null||!cur)return;$("#code").value=prevCode;prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="AI change undone.";save()}
 $("#ai-go").onclick=aiGo;$("#ai-undo").onclick=aiUndo;
+const GOOGLE_LOGIN_ON=false; // Google login is parked until it works reliably; email login is the live method
 const GOOGLE_CLIENT_ID="501214151471-d6h86ou53rjpav0p4j5cgjgv205geq85.apps.googleusercontent.com";
 function onGoogleCredential(resp){
  const err=$("#a-err");err.textContent="";
@@ -279,6 +280,7 @@ else{
   try{await ensureProfile(u)}catch(e){toast("Profile not saved: "+(e.code||"error"))}
   startList()});
  auth.getRedirectResult().catch(e=>{showAuth(true);$("#a-err").textContent=authErr(e)});
- loadGis(0)}
+ if(GOOGLE_LOGIN_ON)loadGis(0);
+ else["#or-row","#g-btn","#g-status","#a-google"].forEach(s=>$(s).style.display="none")}
 </script>
 </body></html>
