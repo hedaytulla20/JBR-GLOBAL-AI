@@ -76,7 +76,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <button id="create">Create</button></div></div>
  <h2>Your projects</h2><div id="list"></div>
  <div class="card"><h3>Coming in later steps</h3>
-  <ul class="road"><li>ZIP download of your project</li><li>Publish websites</li><li>APK and AAB export</li></ul></div>
+  <ul class="road"><li>Publish websites</li><li>APK and AAB export</li></ul></div>
 </section>
 <section id="s-editor" class="fill">
  <div class="bar"><h3 id="ptitle">No project open</h3><span id="status"></span></div>
@@ -84,10 +84,11 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
  <div class="row"><button id="ai-go">Generate with AI</button><button class="alt" id="ai-undo" disabled>Undo AI change</button></div><div id="ai-status"></div></div>
  <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Open or create a project first."></textarea>
  <div class="row"><button id="run">Run preview</button><button class="alt" id="save">Save now</button></div>
+ <button class="alt" id="zip">Download ZIP</button>
 </section>
 <section id="s-preview" class="fill">
  <div class="bar"><h3>Live preview</h3><span id="pstat"></span></div>
- <iframe id="frame" sandbox="allow-scripts allow-forms allow-modals" title="Preview"></iframe>
+ <iframe id="frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" title="Preview"></iframe>
 </section>
 </main>
 <nav><button data-t="projects" class="on">Projects</button><button data-t="editor">Editor</button><button data-t="preview">Preview</button></nav>
@@ -258,6 +259,31 @@ function loadGis(tries){
  s.onload=()=>initGis();
  s.onerror=()=>{if(tries<2){setTimeout(()=>loadGis(tries+1),1500)}else{setG("Google script could not load on this page.");$("#a-google").style.display="block"}};
  document.head.appendChild(s)}
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function makeZip(files){
+ const enc=new TextEncoder(),parts=[],central=[];let offset=0;
+ const now=new Date(),dt=(((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate())&0xFFFF,tm=((now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1))&0xFFFF;
+ files.forEach(f=>{
+  const nm=enc.encode(f.name),crc=crc32(f.data),sz=f.data.length;
+  const lh=new DataView(new ArrayBuffer(30));
+  lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,tm,true);lh.setUint16(12,dt,true);lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);lh.setUint16(28,0,true);
+  parts.push(new Uint8Array(lh.buffer),nm,f.data);
+  const ch=new DataView(new ArrayBuffer(46));
+  ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,tm,true);ch.setUint16(14,dt,true);ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint16(30,0,true);ch.setUint16(32,0,true);ch.setUint16(34,0,true);ch.setUint16(36,0,true);ch.setUint32(38,0,true);ch.setUint32(42,offset,true);
+  central.push(new Uint8Array(ch.buffer),nm);
+  offset+=30+nm.length+sz});
+ const cd=central.reduce((a,p)=>a+p.length,0),end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);end.setUint16(4,0,true);end.setUint16(6,0,true);end.setUint16(8,files.length,true);end.setUint16(10,files.length,true);end.setUint32(12,cd,true);end.setUint32(16,offset,true);end.setUint16(20,0,true);
+ return new Blob([...parts,...central,new Uint8Array(end.buffer)],{type:"application/zip"})}
+function zipGo(){
+ if(!cur){toast("Open a project first.");return}
+ const enc=new TextEncoder(),name=(cur.name||"project").replace(/[^a-z0-9]+/gi,"-").replace(/^-+|-+$/g,"").toLowerCase()||"project";
+ const readme="Project: "+cur.name+"\nType: "+(cur.type==="android"?"Android app screen (HTML for a WebView)":"Website")+"\nExported: "+new Date().toISOString()+"\n\nOpen index.html in a browser to view it.\n";
+ const blob=makeZip([{name:"index.html",data:enc.encode($("#code").value)},{name:"README.txt",data:enc.encode(readme)}]);
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name+".zip";document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("ZIP saved: "+name+".zip")}
+$("#zip").onclick=zipGo;
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
 $("#m-login").onclick=()=>setMode("login");$("#m-signup").onclick=()=>setMode("signup");
 $("#a-go").onclick=emailGo;$("#a-google").onclick=googleGo;$("#a-reset").onclick=resetGo;
