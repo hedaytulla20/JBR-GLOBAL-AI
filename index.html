@@ -84,7 +84,8 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
  <div class="row"><button id="ai-go">Generate with AI</button><button class="alt" id="ai-undo" disabled>Undo AI change</button></div><div id="ai-status"></div></div>
  <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Open or create a project first."></textarea>
  <div class="row"><button id="run">Run preview</button><button class="alt" id="save">Save now</button></div>
- <button class="alt" id="zip">Download ZIP</button>
+ <input type="file" id="img-in" accept="image/*" hidden>
+ <div class="row"><button class="alt" id="img-add">Add image</button><button class="alt" id="zip">Download ZIP</button></div>
 </section>
 <section id="s-preview" class="fill">
  <div class="bar"><h3>Live preview</h3><span id="pstat"></span></div>
@@ -224,13 +225,17 @@ async function aiGo(){
  const ins=$("#ai-in").value.trim();if(!ins){$("#ai-in").focus();return}
  aiBusy=true;$("#ai-go").disabled=true;st.textContent="AI is working… this can take up to a minute.";
  try{
+  const imgs=[],idx=new Map();
+  const stripped=$("#code").value.replace(RE_IMG,m=>{if(!idx.has(m)){imgs.push(m);idx.set(m,imgs.length)}return "JBR_IMG_"+idx.get(m)});
+  const note=imgs.length?" (Note: src values like JBR_IMG_1 are the user's photos. Keep each one exactly as written; you may move or style them.)":"";
+  const ins2=(ins+note).length<=1500?ins+note:ins;
   const tok=await user.getIdToken();
-  const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok},body:JSON.stringify({instruction:ins,code:$("#code").value,type:cur.type})});
+  const r=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok},body:JSON.stringify({instruction:ins2,code:stripped,type:cur.type})});
   let d={};try{d=await r.json()}catch(e){}
   if(r.status===404)throw new Error("AI server not found. Open this site from its Vercel link.");
   if(!r.ok||!d.code)throw new Error(d.error||("Server error "+r.status));
   prevCode=$("#code").value;$("#ai-undo").disabled=false;
-  $("#code").value=d.code;$("#ai-in").value="";
+  $("#code").value=d.code.replace(/JBR_IMG_(\d+)/g,(m,n)=>imgs[n-1]||m);$("#ai-in").value="";
   st.textContent="Done. Check Preview. You can undo this change.";
   await save()}
  catch(e){st.textContent="AI failed: "+(e.message||"error")}
@@ -259,6 +264,32 @@ function loadGis(tries){
  s.onload=()=>initGis();
  s.onerror=()=>{if(tries<2){setTimeout(()=>loadGis(tries+1),1500)}else{setG("Google script could not load on this page.");$("#a-google").style.display="block"}};
  document.head.appendChild(s)}
+const RE_IMG=/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+\/=]+/g;
+function dataUrlToBytes(u){const m=/^data:image\/([a-z0-9.+-]+);base64,(.*)$/i.exec(u);if(!m)return null;const bin=atob(m[2]),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return{ext:m[1].toLowerCase().replace("jpeg","jpg").replace("svg+xml","svg"),bytes:a}}
+function loadImg(file){return new Promise((ok,bad)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i)};i.onerror=()=>{URL.revokeObjectURL(u);bad(new Error("Could not read this image."))};i.src=u})}
+async function imgGo(file){
+ if(!cur){toast("Open a project first.");return}
+ if(!file||!/^image\//.test(file.type)){toast("Choose an image file.");return}
+ try{
+  const im=await loadImg(file),W=im.naturalWidth||im.width,H=im.naturalHeight||im.height;
+  let url="";
+  for(const [mx,q] of [[800,.8],[640,.7],[480,.6],[360,.5]]){
+   const sc=Math.min(1,mx/Math.max(W,H)),w=Math.max(1,Math.round(W*sc)),h=Math.max(1,Math.round(H*sc));
+   const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(im,0,0,w,h);
+   url=c.toDataURL("image/webp",q);if(url.indexOf("data:image/webp")!==0)url=c.toDataURL("image/jpeg",q);
+   if(url.length<=240000)break}
+  if(url.length>240000){toast("This image is too large even after shrinking. Try a smaller one.");return}
+  const el=$("#code"),code=el.value;
+  if(code.length+url.length+200>880000){toast("The page is full. Remove an image first.");return}
+  const n=(code.match(RE_IMG)||[]).length+1;
+  const tag='<img src="'+url+'" alt="Photo '+n+'" style="max-width:100%;height:auto;border-radius:12px">\n';
+  const at=code.toLowerCase().lastIndexOf("</body>"),pos=at>=0?at:code.length;
+  el.value=code.slice(0,pos)+tag+code.slice(pos);
+  toast("Photo "+n+" added at the bottom. Ask the AI to move it, e.g. put Photo "+n+" under the header.");
+  await save()}
+ catch(e){toast("Could not add image: "+(e.message||"error"))}}
+$("#img-add").onclick=()=>$("#img-in").click();
+$("#img-in").onchange=e=>{const f=e.target.files&&e.target.files[0];e.target.value="";imgGo(f)};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
 function makeZip(files){
@@ -280,7 +311,10 @@ function zipGo(){
  if(!cur){toast("Open a project first.");return}
  const enc=new TextEncoder(),name=(cur.name||"project").replace(/[^a-z0-9]+/gi,"-").replace(/^-+|-+$/g,"").toLowerCase()||"project";
  const readme="Project: "+cur.name+"\nType: "+(cur.type==="android"?"Android app screen (HTML for a WebView)":"Website")+"\nExported: "+new Date().toISOString()+"\n\nOpen index.html in a browser to view it.\n";
- const blob=makeZip([{name:"index.html",data:enc.encode($("#code").value)},{name:"README.txt",data:enc.encode(readme)}]);
+ const files=[],seen=new Map();
+ const html=$("#code").value.replace(RE_IMG,m=>{if(seen.has(m))return seen.get(m);const d=dataUrlToBytes(m);if(!d)return m;const p="images/photo-"+(seen.size+1)+"."+d.ext;files.push({name:p,data:d.bytes});seen.set(m,p);return p});
+ files.unshift({name:"index.html",data:enc.encode(html)});files.push({name:"README.txt",data:enc.encode(readme)});
+ const blob=makeZip(files);
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name+".zip";document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(a.href),4000);toast("ZIP saved: "+name+".zip")}
 $("#zip").onclick=zipGo;
