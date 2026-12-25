@@ -46,6 +46,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
 .link{background:none;border:0;color:var(--teal);padding:6px 0;font-size:14px;font-weight:600}
 .or{text-align:center;color:var(--mute);font-size:13px;margin:10px 0}
 .ai{display:flex;flex-direction:column;gap:8px}#ai-in{resize:none;font-size:15px}#ai-status{font-size:12px;color:var(--mute);min-height:16px}
+.urlrow{display:flex;align-items:center;gap:6px;margin-bottom:10px}.urlrow span{font-size:12px;color:var(--mute);white-space:nowrap}.urlrow input{flex:1;min-width:0}.urltext{word-break:break-all;color:var(--ink);font-weight:600}.note{font-size:12px;color:var(--mute);margin-top:8px;min-height:16px}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));background:var(--navy);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;display:none;z-index:30}
 </style></head><body>
 
@@ -76,7 +77,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <button id="create">Create</button></div></div>
  <h2>Your projects</h2><div id="list"></div>
  <div class="card"><h3>Coming in later steps</h3>
-  <ul class="road"><li>Publish websites</li><li>APK and AAB export</li></ul></div>
+  <ul class="road"><li>APK and AAB export</li></ul></div>
 </section>
 <section id="s-editor" class="fill">
  <div class="bar"><h3 id="ptitle">No project open</h3><span id="status"></span></div>
@@ -91,8 +92,26 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
  <div class="bar"><h3>Live preview</h3><span id="pstat"></span></div>
  <iframe id="frame" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox" title="Preview"></iframe>
 </section>
+<section id="s-publish">
+ <div class="card"><h2>Publish your website</h2>
+  <p id="pub-proj">Open a project first, then come back here to publish it.</p>
+  <div id="pub-box" style="display:none">
+   <p>Choose your website name. 3 to 30 letters, numbers or hyphens.</p>
+   <div class="urlrow"><span>jbr-global-ai.vercel.app/site/</span><input id="pub-name" maxlength="30" placeholder="my-website" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+   <button id="pub-go" style="width:100%">Publish for free</button>
+   <div id="pub-status" class="note"></div>
+  </div>
+ </div>
+ <div class="card" id="pub-live" style="display:none">
+  <h3>Your website is live</h3>
+  <p id="pub-url" class="urltext"></p>
+  <div class="row"><button id="pub-open">Open</button><button class="alt" id="pub-copy">Copy link</button></div>
+  <div class="row" style="margin-top:8px"><button class="alt" id="pub-share">Share</button><button class="alt" id="pub-un">Unpublish</button></div>
+  <p class="note">After you change your project, tap Update website to refresh the live page.</p>
+ </div>
+</section>
 </main>
-<nav><button data-t="projects" class="on">Projects</button><button data-t="editor">Editor</button><button data-t="preview">Preview</button></nav>
+<nav><button data-t="projects" class="on">Projects</button><button data-t="editor">Editor</button><button data-t="preview">Preview</button><button data-t="publish">Publish</button></nav>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js"></script>
@@ -135,13 +154,13 @@ function render(){
  const l=$("#list");
  if(!projects.length){l.innerHTML='<div class="card empty">No projects yet. Create your first one above.</div>';return}
  l.innerHTML=projects.map(p=>`<div class="card proj"><div><h3>${esc(p.name)}</h3><p><span class="tag">${p.type==="android"?"Android app":"Website"}</span> · ${new Date(p.updated).toLocaleString()}</p></div><button data-o="${esc(p.id)}">Open</button><button class="del" data-d="${esc(p.id)}" aria-label="Delete">✕</button></div>`).join("")}
-function tab(t){document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==="s-"+t));document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));if(t==="preview")run()}
+function tab(t){document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==="s-"+t));document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));if(t==="preview")run();if(t==="publish")pubRefresh()}
 function clearEditor(){cur=null;$("#code").value="";$("#ptitle").textContent="No project open";$("#status").textContent=""}
 
 function startList(){
  stopList();
  unsub=pcol().orderBy("updatedAt","desc").onSnapshot(s=>{
-  projects=s.docs.map(d=>{const x=d.data();return{id:d.id,name:x.name,type:x.type,updated:ms(x.updatedAt)}});render()},
+  projects=s.docs.map(d=>{const x=d.data();return{id:d.id,name:x.name,type:x.type,publishedAs:x.publishedAs||"",updated:ms(x.updatedAt)}});render()},
   e=>toast("Could not load projects: "+(e.code||"error")))}
 function stopList(){if(unsub){unsub();unsub=null}projects=[];render()}
 
@@ -164,7 +183,7 @@ async function open(id){
  $("#status").textContent="Loading…";
  try{const s=await pcol().doc(id).collection("files").doc("index").get();
   cur={id,name:p.name,type:p.type,code:s.exists?s.data().content:""};
-  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="";$("#status").textContent="";tab("editor")}
+  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;$("#pub-name").value="";prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="";$("#status").textContent="";tab("editor")}
  catch(e){$("#status").textContent="";toast("Could not open project: "+(e.code||"error"))}}
 
 function save(){
@@ -290,6 +309,51 @@ async function imgGo(file){
  catch(e){toast("Could not add image: "+(e.message||"error"))}}
 $("#img-add").onclick=()=>$("#img-in").click();
 $("#img-in").onchange=e=>{const f=e.target.files&&e.target.files[0];e.target.value="";imgGo(f)};
+const SITE_BASE="https://jbr-global-ai.vercel.app/site/";
+const RESERVED=["api","admin","site","sites","www","app","login","dashboard","static","assets","support","help","about","contact","jbr","jbr-global","jbrglobal","root","null"];
+function siteNameError(n){
+ if(!/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(n))return "Use 3 to 30 lowercase letters, numbers or hyphens. Do not start or end with a hyphen.";
+ if(RESERVED.indexOf(n)>=0)return "That name is reserved. Try another.";
+ return ""}
+function slugify(s){let t=String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"").slice(0,30).replace(/-+$/g,"");return t.length>=3?t:(t+"-site").replace(/^-+/,"")}
+function curSite(){const p=cur&&projects.find(x=>x.id===cur.id);return p&&p.publishedAs||""}
+function pubRefresh(){
+ const box=$("#pub-box"),live=$("#pub-live"),info=$("#pub-proj");
+ if(!cur){info.textContent="Open a project first, then come back here to publish it.";box.style.display="none";live.style.display="none";return}
+ info.textContent="Project: "+cur.name;box.style.display="block";
+ const name=curSite();
+ if(!$("#pub-name").value)$("#pub-name").value=name||slugify(cur.name);
+ $("#pub-go").textContent=name?"Update website":"Publish for free";
+ if(name){live.style.display="block";$("#pub-url").textContent=SITE_BASE+name}else live.style.display="none";
+ $("#pub-status").textContent=""}
+async function pubGo(){
+ if(!cur||!user)return;const st=$("#pub-status"),name=$("#pub-name").value.trim().toLowerCase(),bad=siteNameError(name);
+ if(bad){st.textContent=bad;return}
+ $("#pub-go").disabled=true;st.textContent="Publishing…";
+ try{
+  await save();
+  const html=$("#code").value;
+  if(html.length>880000)throw new Error("The page is too large to publish.");
+  const old=curSite(),ref=db.collection("sites").doc(name),snap=await ref.get();
+  if(snap.exists&&snap.data().ownerUid!==user.uid){st.textContent="That name is already taken. Try another.";$("#pub-go").disabled=false;return}
+  const data={ownerUid:user.uid,title:cur.name,html:html,updatedAt:TS(),publishedAt:snap.exists&&snap.data().publishedAt?snap.data().publishedAt:TS()};
+  const b=db.batch();b.set(ref,data);b.update(pcol().doc(cur.id),{publishedAs:name,updatedAt:TS()});
+  if(old&&old!==name)b.delete(db.collection("sites").doc(old));
+  await b.commit();
+  st.textContent="Published. Your website may take up to a minute to show changes.";
+  setTimeout(pubRefresh,600)}
+ catch(e){st.textContent="Could not publish: "+(e.code||e.message||"error")}
+ $("#pub-go").disabled=false}
+async function pubUn(){
+ const name=curSite();if(!name||!confirm("Unpublish this website? Its link will stop working."))return;
+ try{const b=db.batch();b.delete(db.collection("sites").doc(name));b.update(pcol().doc(cur.id),{publishedAs:"",updatedAt:TS()});await b.commit();
+  $("#pub-name").value="";toast("Website unpublished.");setTimeout(pubRefresh,600)}
+ catch(e){toast("Could not unpublish: "+(e.code||"error"))}}
+async function pubCopy(){const n=curSite();if(!n)return;try{await navigator.clipboard.writeText(SITE_BASE+n);toast("Link copied.")}catch(e){toast("Could not copy. Long-press the link to copy it.")}}
+async function pubShare(){const n=curSite();if(!n)return;const url=SITE_BASE+n;
+ if(navigator.share){try{await navigator.share({title:cur.name,text:"Visit my website",url:url})}catch(e){}}else pubCopy()}
+$("#pub-go").onclick=pubGo;$("#pub-un").onclick=pubUn;$("#pub-copy").onclick=pubCopy;$("#pub-share").onclick=pubShare;
+$("#pub-open").onclick=()=>{const n=curSite();if(!n)return;const a=document.createElement("a");a.href=SITE_BASE+n;a.target="_blank";a.rel="noopener";document.body.appendChild(a);a.click();a.remove()};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
 function makeZip(files){
