@@ -47,6 +47,7 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
 .or{text-align:center;color:var(--mute);font-size:13px;margin:10px 0}
 .ai{display:flex;flex-direction:column;gap:8px}#ai-in{resize:none;font-size:15px}#ai-status{font-size:12px;color:var(--mute);min-height:16px}
 .urlrow{display:flex;align-items:center;gap:6px;margin-bottom:10px}.urlrow span{font-size:12px;color:var(--mute);white-space:nowrap}.urlrow input{flex:1;min-width:0}.urltext{word-break:break-all;color:var(--ink);font-weight:600}.note{font-size:12px;color:var(--mute);margin-top:8px;min-height:16px}
+.btnlink{display:block;text-align:center;text-decoration:none;font-weight:700;background:var(--teal);color:#04222a;padding:13px 14px;border-radius:10px;margin:8px 0}ol.steps{margin:8px 0 0;padding-left:20px;color:var(--mute);font-size:14px}ol.steps li{margin:5px 0}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));background:var(--navy);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;display:none;z-index:30}
 </style></head><body>
 
@@ -110,8 +111,25 @@ ul.road{margin:0;padding-left:18px;color:var(--mute);font-size:14px}ul.road li{m
   <p class="note">After you change your project, tap Update website to refresh the live page.</p>
  </div>
 </section>
+<section id="s-app">
+ <div class="card"><h2>Android app (APK)</h2>
+  <p id="app-proj">Open a project first, then come back here.</p>
+  <div id="app-box" style="display:none">
+   <p id="app-need"></p>
+   <input id="app-name" maxlength="30" placeholder="App name" style="margin-bottom:10px">
+   <button id="app-go" style="width:100%">Build APK</button>
+   <div id="app-status" class="note"></div>
+  </div>
+ </div>
+ <div class="card" id="app-ready" style="display:none">
+  <h3>Your APK is ready</h3>
+  <p id="app-file"></p>
+  <a id="app-dl" class="btnlink" href="#" target="_blank" rel="noopener">Download APK</a>
+  <ol class="steps"><li>Tap Download APK. Chrome may warn that APK files can be harmful. Tap Download anyway.</li><li>Open the downloaded file and tap Install. If Android asks, allow installs from this browser.</li><li>Tap Open. Your app is on your home screen.</li></ol>
+ </div>
+</section>
 </main>
-<nav><button data-t="projects" class="on">Projects</button><button data-t="editor">Editor</button><button data-t="preview">Preview</button><button data-t="publish">Publish</button></nav>
+<nav><button data-t="projects" class="on">Projects</button><button data-t="editor">Editor</button><button data-t="preview">Preview</button><button data-t="publish">Publish</button><button data-t="app">App</button></nav>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.min.js"></script>
@@ -154,7 +172,7 @@ function render(){
  const l=$("#list");
  if(!projects.length){l.innerHTML='<div class="card empty">No projects yet. Create your first one above.</div>';return}
  l.innerHTML=projects.map(p=>`<div class="card proj"><div><h3>${esc(p.name)}</h3><p><span class="tag">${p.type==="android"?"Android app":"Website"}</span> · ${new Date(p.updated).toLocaleString()}</p></div><button data-o="${esc(p.id)}">Open</button><button class="del" data-d="${esc(p.id)}" aria-label="Delete">✕</button></div>`).join("")}
-function tab(t){document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==="s-"+t));document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));if(t==="preview")run();if(t==="publish")pubRefresh()}
+function tab(t){document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==="s-"+t));document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));if(t==="preview")run();if(t==="publish")pubRefresh();if(t==="app")appRefresh()}
 function clearEditor(){cur=null;$("#code").value="";$("#ptitle").textContent="No project open";$("#status").textContent=""}
 
 function startList(){
@@ -183,7 +201,7 @@ async function open(id){
  $("#status").textContent="Loading…";
  try{const s=await pcol().doc(id).collection("files").doc("index").get();
   cur={id,name:p.name,type:p.type,code:s.exists?s.data().content:""};
-  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;$("#pub-name").value="";prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="";$("#status").textContent="";tab("editor")}
+  $("#ptitle").textContent=cur.name;$("#code").value=cur.code;$("#pub-name").value="";$("#app-name").value="";prevCode=null;$("#ai-undo").disabled=true;$("#ai-status").textContent="";$("#status").textContent="";tab("editor")}
  catch(e){$("#status").textContent="";toast("Could not open project: "+(e.code||"error"))}}
 
 function save(){
@@ -354,6 +372,65 @@ async function pubShare(){const n=curSite();if(!n)return;const url=SITE_BASE+n;
  if(navigator.share){try{await navigator.share({title:cur.name,text:"Visit my website",url:url})}catch(e){}}else pubCopy()}
 $("#pub-go").onclick=pubGo;$("#pub-un").onclick=pubUn;$("#pub-copy").onclick=pubCopy;$("#pub-share").onclick=pubShare;
 $("#pub-open").onclick=()=>{const n=curSite();if(!n)return;const a=document.createElement("a");a.href=SITE_BASE+n;a.target="_blank";a.rel="noopener";document.body.appendChild(a);a.click();a.remove()};
+const BUILD_KEY=id=>"jbr:build:"+id;
+let appTimer=null;
+function appSaved(){try{return JSON.parse(localStorage.getItem(BUILD_KEY(cur.id))||"null")}catch(e){return null}}
+function appSave(o){try{if(o)localStorage.setItem(BUILD_KEY(cur.id),JSON.stringify(o));else localStorage.removeItem(BUILD_KEY(cur.id))}catch(e){}}
+function showReady(s){
+ if(!s||!/^https:\/\/github\.com\//.test(s.url||""))return;
+ $("#app-ready").style.display="block";
+ $("#app-file").textContent=(s.file||"app.apk")+(s.size?" · "+(s.size/1048576).toFixed(1)+" MB":"");
+ $("#app-dl").href=s.url}
+function appRefresh(){
+ clearInterval(appTimer);
+ const box=$("#app-box"),rd=$("#app-ready"),info=$("#app-proj");
+ rd.style.display="none";
+ if(!cur){info.textContent="Open a project first, then come back here.";box.style.display="none";return}
+ info.textContent="Project: "+cur.name;box.style.display="block";
+ const site=curSite(),st=$("#app-status");st.textContent="";
+ if(!$("#app-name").value)$("#app-name").value=String(cur.name).slice(0,30);
+ $("#app-go").textContent="Build APK";$("#app-go").disabled=false;
+ if(!site){$("#app-need").textContent="This project is not published yet. Open the Publish tab and publish it first, then build the app.";$("#app-go").style.display="none";return}
+ $("#app-need").textContent="The app will contain your published website: …/site/"+site;$("#app-go").style.display="block";
+ const s=appSaved();
+ if(s&&s.site===site){
+  if(s.url){showReady(s);$("#app-go").textContent="Build a new APK"}
+  else{$("#app-go").disabled=true;st.textContent="Your app is still building…";appPoll(s.id)}}}
+async function appGo(){
+ if(!cur||!user)return;const site=curSite(),st=$("#app-status");
+ if(!site){st.textContent="Publish this project first.";return}
+ const name=$("#app-name").value.trim();if(!name){$("#app-name").focus();return}
+ $("#app-go").disabled=true;st.textContent="Starting the build…";
+ const id="b"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+ try{
+  const tok=await user.getIdToken();
+  const r=await fetch("/api/build",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+tok},body:JSON.stringify({site:site,appName:name,buildId:id})});
+  let d={};try{d=await r.json()}catch(e){}
+  if(r.status===404)throw new Error("Build server not found. Open this site from its Vercel link.");
+  if(!r.ok)throw new Error(d.error||("Server error "+r.status));
+  appSave({id:id,site:site,name:name,started:Date.now()});
+  $("#app-ready").style.display="none";
+  st.textContent="Building your app. This takes about 5 to 8 minutes. You can leave this page and come back to the App tab.";
+  appPoll(id)}
+ catch(e){st.textContent="Could not start: "+(e.message||"error");$("#app-go").disabled=false}}
+function appPoll(id){
+ clearInterval(appTimer);
+ const st=$("#app-status"),t0=(appSaved()||{}).started||Date.now();
+ const tick=async()=>{
+  try{
+   const tok=await user.getIdToken();
+   const r=await fetch("/api/build?id="+encodeURIComponent(id),{headers:{Authorization:"Bearer "+tok}});
+   const d=await r.json();
+   if(d.state==="ready"){clearInterval(appTimer);const s=Object.assign(appSaved()||{},{url:d.url,file:d.file,size:d.size});appSave(s);showReady(s);st.textContent="Done. Your APK is ready below.";$("#app-go").disabled=false;$("#app-go").textContent="Build a new APK";return}
+   if(d.state==="failed"){clearInterval(appTimer);appSave(null);st.textContent="The build failed. ";
+    if(d.logUrl){const a=document.createElement("a");a.href=d.logUrl;a.target="_blank";a.rel="noopener";a.textContent="See the build log";st.appendChild(a)}
+    $("#app-go").disabled=false;return}
+   const mins=Math.floor((Date.now()-t0)/60000);
+   if(mins>=20){clearInterval(appTimer);st.textContent="This is taking longer than expected. Open the App tab again later to check.";$("#app-go").disabled=false;return}
+   st.textContent="Building your app… "+mins+" min so far. This takes about 5 to 8 minutes."}
+  catch(e){st.textContent="Checking the build… (connection problem, will retry)"}};
+ appTimer=setInterval(tick,10000);tick()}
+$("#app-go").onclick=appGo;
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
 function makeZip(files){
